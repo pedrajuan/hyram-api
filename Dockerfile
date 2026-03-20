@@ -14,10 +14,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application code
-COPY hyram_physics_decoupled_v1_0.py .
+COPY hyram_physics_decoupled_v1.0.py .
 
 # Expose port (Render sets $PORT dynamically)
 EXPOSE 10000
 
 # Start the API
-CMD uvicorn hyram_physics_decoupled_v1_0:app --host 0.0.0.0 --port ${PORT:-10000}
+CMD uvicorn hyram_physics_decoupled_v1.0:app --host 0.0.0.0 --port ${PORT:-10000}
