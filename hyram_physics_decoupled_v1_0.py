@@ -41,9 +41,9 @@ try:
     import plotly.express as px
     from plotly.subplots import make_subplots
     PLOTLY_AVAILABLE = True
-except ImportError:
+except ImportError as e:
     PLOTLY_AVAILABLE = False
-    print("Warning: plotly not installed. Interactive plots disabled. pip install plotly")
+    print(f"Warning: plotly not installed: {e}. pip install plotly")
 
 
 # ============================================================================
