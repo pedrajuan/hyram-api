@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: hyram-api
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn hyram_physics_decoupled_v1_0:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.0
+    healthCheckPath: /health
