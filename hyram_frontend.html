@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HyRAM+ Analysis Interface</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #f0f4f8;
+    --surface:  #ffffff;
+    --surface2: #f8fafc;
+    --border:   #dde3ec;
+    --accent:   #0066cc;
+    --accent-lt:#e8f0fb;
+    --green:    #16a34a;
+    --green-lt: #dcfce7;
+    --amber:    #d97706;
+    --amber-lt: #fef3c7;
+    --red:      #dc2626;
+    --red-lt:   #fee2e2;
+    --blue:     #2563eb;
+    --blue-lt:  #dbeafe;
+    --text:     #0f172a;
+    --muted:    #64748b;
+    --dim:      #94a3b8;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; overflow-x: hidden;
+  }
+  .wrapper {
+    position: relative; z-index: 1;
+    max-width: 1400px; margin: 0 auto;
+    padding: 0 24px 48px;
+  }
+  header {
+    display: flex; align-items: center;
+    justify-content: space-between;
+    padding: 28px 0 20px;
+    border-bottom: 2px solid var(--border);
+    margin-bottom: 28px;
+    flex-wrap: wrap; gap: 12px;
+  }
+  .header-left { display: flex; align-items: center; gap: 16px; }
+  .logo-badge {
+    width: 44px; height: 44px; flex-shrink: 0;
+    background: linear-gradient(135deg, #e8f0fb, #fee2e2);
+    border: 1.5px solid var(--accent); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; box-shadow: 0 2px 8px rgba(0,102,204,0.1);
+  }
+  h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.3px; color: var(--text); }
+  h1 span { color: var(--accent); }
+  .subtitle {
+    font-size: 11px; color: var(--muted);
+    margin-top: 3px; letter-spacing: 0.5px; text-transform: uppercase;
+  }
+  .api-status {
+    display: flex; align-items: center; gap: 8px;
+    font-family: 'DM Mono', monospace; font-size: 11px; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 20px; padding: 6px 14px;
+  }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--dim); flex-shrink: 0; transition: background 0.3s;
+  }
+  .status-dot.ok      { background: var(--green); box-shadow: 0 0 6px rgba(22,163,74,0.4); }
+  .status-dot.error   { background: var(--red);   box-shadow: 0 0 6px rgba(220,38,38,0.4); }
+  .status-dot.loading { background: var(--amber); animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+  .main-layout {
+    display: grid; grid-template-columns: 380px 1fr;
+    gap: 20px; align-items: start;
+  }
+  .form-panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; overflow: hidden;
+    position: sticky; top: 20px;
+    box-shadow: 0 2px 12px rgba(15,23,42,0.06);
+  }
+  .form-panel-header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    font-size: 11px; text-transform: uppercase; letter-spacing: 1px;
+    color: var(--muted); background: var(--surface2);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .form-panel-header::after { content:''; flex:1; height:1px; background:var(--border); }
+  .form-body { padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+  .form-section-title {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+    color: var(--accent); font-weight: 600; margin-bottom: -10px;
+  }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label {
+    font-size: 11px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.5px; font-weight: 500;
+  }
+  .field input, .field select {
+    background: var(--surface2); border: 1.5px solid var(--border);
+    border-radius: 8px; color: var(--text);
+    font-family: 'DM Mono', monospace; font-size: 13px;
+    padding: 9px 12px; width: 100%;
+    transition: border-color 0.15s, box-shadow 0.15s; appearance: none;
+  }
+  .field input:focus, .field select:focus {
+    outline: none; border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0,102,204,0.1); background: #fff;
+  }
+  .field .hint { font-size: 10px; color: var(--dim); font-family: 'DM Mono', monospace; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .divider { height: 1px; background: var(--border); margin: 2px 0; }
+  .run-btn {
+    width: 100%; padding: 12px;
+    background: var(--accent); border: none; border-radius: 10px;
+    color: #fff; font-family: 'DM Sans', sans-serif;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+    letter-spacing: 0.3px; transition: all 0.15s;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    box-shadow: 0 2px 8px rgba(0,102,204,0.3);
+  }
+  .run-btn:hover:not(:disabled) {
+    background: #0052a3;
+    box-shadow: 0 4px 16px rgba(0,102,204,0.35);
+    transform: translateY(-1px);
+  }
+  .run-btn:active:not(:disabled) { transform: translateY(0); }
+  .run-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .run-btn .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid rgba(255,255,255,0.4);
+    border-top-color: #fff; border-radius: 50%;
+    animation: spin 0.7s linear infinite; display: none;
+  }
+  .run-btn.running .spinner { display: block; }
+  .run-btn.running .btn-text { display: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .results-panel { display: flex; flex-direction: column; gap: 16px; }
+  .empty-state {
+    background: var(--surface); border: 2px dashed var(--border);
+    border-radius: 14px; padding: 60px 32px; text-align: center;
+  }
+  .empty-state .icon { font-size: 40px; margin-bottom: 16px; }
+  .empty-state p { font-size: 13px; line-height: 1.7; color: var(--muted); }
+  .error-card {
+    background: var(--surface); border: 1.5px solid var(--red);
+    border-left: 4px solid var(--red); border-radius: 14px; padding: 20px 24px;
+  }
+  .error-card h3 { color: var(--red); font-size: 14px; margin-bottom: 8px; }
+  .error-card p  { color: var(--muted); font-size: 12px; font-family: 'DM Mono', monospace; line-height: 1.6; }
+  .result-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; overflow: hidden;
+    box-shadow: 0 2px 8px rgba(15,23,42,0.05);
+  }
+  .result-card-header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px;
+    background: var(--surface2);
+  }
+  .result-card-icon { font-size: 16px; }
+  .result-card-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .result-card-body { padding: 18px 20px; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 12px;
+  }
+  .kpi { border-radius: 10px; padding: 14px 16px; border: 1px solid transparent; }
+  .kpi.accent  { background: var(--accent-lt); border-color: #bfdbfe; }
+  .kpi.green   { background: var(--green-lt);  border-color: #bbf7d0; }
+  .kpi.amber   { background: var(--amber-lt);  border-color: #fde68a; }
+  .kpi.red     { background: var(--red-lt);    border-color: #fecaca; }
+  .kpi.blue    { background: var(--blue-lt);   border-color: #bfdbfe; }
+  .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 6px; font-weight: 600; }
+  .kpi.accent .kpi-label { color: #1d4ed8; }
+  .kpi.green  .kpi-label { color: #15803d; }
+  .kpi.amber  .kpi-label { color: #b45309; }
+  .kpi.red    .kpi-label { color: #b91c1c; }
+  .kpi.blue   .kpi-label { color: #1d4ed8; }
+  .kpi-value { font-family: 'DM Mono', monospace; font-size: 22px; font-weight: 600; line-height: 1.1; color: var(--text); }
+  .kpi-value.sm { font-size: 15px; }
+  .kpi-unit { font-size: 10px; color: var(--muted); margin-top: 4px; }
+  .threshold-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  .threshold-table th {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px;
+    color: var(--muted); text-align: left; padding: 8px 14px;
+    border-bottom: 2px solid var(--border); background: var(--surface2);
+  }
+  .threshold-table td {
+    font-family: 'DM Mono', monospace; font-size: 12px;
+    padding: 11px 14px; border-bottom: 1px solid var(--border); color: var(--text);
+  }
+  .threshold-table tr:last-child td { border-bottom: none; }
+  .threshold-table tr:hover td { background: var(--surface2); }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 20px;
+    font-size: 10px; font-weight: 600; letter-spacing: 0.3px; margin-right: 6px;
+  }
+  .badge.property  { background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; }
+  .badge.personnel { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
+  .badge.equipment { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
+  .badge.custom    { background: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd; }
+  .plot-frame {
+    width: 100%; border: 1px solid var(--border);
+    border-radius: 10px; background: var(--surface2);
+    height: 520px; display: block;
+  }
+  .result-timestamp {
+    font-family: 'DM Mono', monospace; font-size: 10px;
+    color: var(--dim); text-align: right; padding: 8px 0 0;
+  }
+  .mini-footer {
+    margin: 32px auto 0; padding: 12px 0 0;
+    border-top: 1px solid var(--border);
+    font-size: 11px; color: var(--dim); text-align: center;
+  }
+  /* ── Native plot thumbnails ── */
+  .native-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 14px;
+  }
+  .native-thumb {
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: all 0.15s;
+    background: var(--surface2);
+  }
+  .native-thumb:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(0,102,204,0.12);
+  }
+  .native-thumb img {
+    width: 100%; height: 160px;
+    object-fit: cover; display: block;
+  }
+  .native-thumb-label {
+    font-size: 12px; font-weight: 500;
+    color: var(--text); padding: 8px 12px 2px;
+  }
+  .native-thumb-hint {
+    font-size: 10px; color: var(--muted);
+    padding: 0 12px 8px;
+    font-family: 'DM Mono', monospace;
+  }
+
+  /* ── Lightbox ── */
+  .lightbox {
+    position: fixed; inset: 0; z-index: 500;
+    background: rgba(15,23,42,0.85);
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.2s ease;
+    backdrop-filter: blur(4px);
+  }
+  .lightbox.open { opacity: 1; pointer-events: all; }
+  .lb-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    max-width: 90vw;
+    max-height: 90vh;
+    display: flex; flex-direction: column;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.3);
+  }
+  .lb-header {
+    display: flex; align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface2);
+    font-size: 13px; font-weight: 600; color: var(--text);
+  }
+  .lb-close {
+    width: 28px; height: 28px;
+    background: transparent; border: 1px solid var(--border);
+    border-radius: 6px; color: var(--muted);
+    cursor: pointer; font-size: 12px;
+    display: flex; align-items: center; justify-content: center;
+    transition: all 0.15s;
+  }
+  .lb-close:hover { border-color: var(--red); color: var(--red); }
+  .lb-box img {
+    max-width: 85vw; max-height: 80vh;
+    object-fit: contain; display: block;
+    padding: 16px;
+  }
+
+  @media (max-width: 900px) {
+    .main-layout { grid-template-columns: 1fr; }
+    .form-panel { position: static; }
+  }
+</style>
+</head>
+<body>
+<div class="wrapper">
+
+<header>
+  <div class="header-left">
+    <div class="logo-badge">🔥</div>
+    <div>
+      <h1>HyRAM+ <span>Physics Analysis</span></h1>
+      <div class="subtitle">Hydrogen Risk Assessment — Jet Dispersion &amp; Fire Analysis</div>
+    </div>
+  </div>
+  <div class="api-status">
+    <div class="status-dot loading" id="status-dot"></div>
+    <span id="status-text">Connecting…</span>
+  </div>
+</header>
+
+<div class="main-layout">
+
+  <!-- ── FORM PANEL ── -->
+  <div class="form-panel">
+    <div class="form-panel-header">Scenario Parameters</div>
+    <div class="form-body">
+
+      <div class="form-section-title">Fuel &amp; Release</div>
+
+      <div class="field">
+        <label>Species</label>
+        <select id="species">
+          <option value="hydrogen">Hydrogen (H₂)</option>
+          <option value="methane">Methane (CH₄)</option>
+          <option value="propane">Propane (C₃H₈)</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Orifice Diameter</label>
+          <input type="number" id="d_orifice_mm" value="5" min="0.1" max="100" step="0.1">
+          <span class="hint">mm</span>
+        </div>
+        <div class="field">
+          <label>Discharge Coeff.</label>
+          <input type="number" id="Cd" value="0.85" min="0.1" max="1.0" step="0.01">
+          <span class="hint">Cd (0.1 – 1.0)</span>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+      <div class="form-section-title">Tank Conditions</div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Tank Pressure</label>
+          <input type="number" id="P_tank_bar" value="700" min="1" max="1000" step="1">
+          <span class="hint">bar</span>
+        </div>
+        <div class="field">
+          <label>Tank Temperature</label>
+          <input type="number" id="T_tank_K" value="298.15" min="200" max="400" step="0.5">
+          <span class="hint">K</span>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+      <div class="form-section-title">Ambient Conditions</div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Amb. Pressure</label>
+          <input type="number" id="P_ambient_Pa" value="101325" min="50000" max="120000" step="100">
+          <span class="hint">Pa</span>
+        </div>
+        <div class="field">
+          <label>Amb. Temperature</label>
+          <input type="number" id="T_ambient_K" value="298.15" min="250" max="320" step="0.5">
+          <span class="hint">K</span>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Rel. Humidity</label>
+          <input type="number" id="rel_humidity" value="0.89" min="0" max="1" step="0.01">
+          <span class="hint">0 – 1</span>
+        </div>
+        <div class="field">
+          <label>Release Angle</label>
+          <input type="number" id="rel_angle_deg" value="0" min="-90" max="90" step="1">
+          <span class="hint">degrees (0 = horizontal)</span>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+      <div class="form-section-title">Model Settings</div>
+
+      <div class="field">
+        <label>Nozzle Model</label>
+        <select id="nozzle_model">
+          <option value="YuceilOtugen">Yuceil-Otugen (recommended)</option>
+          <option value="Birch">Birch</option>
+          <option value="Birch2">Birch 2</option>
+          <option value="EwanMoodie">Ewan-Moodie</option>
+          <option value="Molkov">Molkov</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label>Query Distance</label>
+          <input type="number" id="query_distance_m" value="5" min="0.1" max="500" step="0.1">
+          <span class="hint">m from source</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Heat Flux Contours (kW/m²)</label>
+        <input type="text" id="heat_flux_contours" value="1.577, 4.732, 25.237">
+        <span class="hint">comma-separated — 1.577 property · 4.732 personnel · 25.237 equipment</span>
+      </div>
+
+      <button class="run-btn" id="run-btn" onclick="runAnalysis()">
+        <div class="spinner"></div>
+        <span class="btn-text">▶ Run Analysis</span>
+      </button>
+
+    </div>
+  </div>
+
+  <!-- ── RESULTS PANEL ── -->
+  <div class="results-panel" id="results-panel">
+    <div class="empty-state">
+      <div class="icon">⚗️</div>
+      <p>Configure your scenario parameters on the left<br>and click <strong>Run Analysis</strong> to compute results.</p>
+    </div>
+  </div>
+
+</div>
+
+<footer class="mini-footer">
+  HyRAM+ Physics Analysis Interface · Juan David Pedraza — Saipem
+</footer>
+
+</div>
+
+<script>
+// ── CONFIGURATION ──────────────────────────────────────────────────────────
+const API_URL = 'https://hyram-api.onrender.com';
+
+// ── STATUS CHECK ───────────────────────────────────────────────────────────
+async function checkHealth() {
+  const dot  = document.getElementById('status-dot');
+  const text = document.getElementById('status-text');
+  try {
+    const r = await fetch(`${API_URL}/health`, { signal: AbortSignal.timeout(8000) });
+    if (r.ok) {
+      dot.className    = 'status-dot ok';
+      text.textContent = 'API Online';
+    } else { throw new Error(); }
+  } catch {
+    dot.className    = 'status-dot error';
+    text.textContent = 'API Unreachable';
+  }
+}
+checkHealth();
+setInterval(checkHealth, 30000);
+
+// ── HELPERS ────────────────────────────────────────────────────────────────
+const fmt  = (n, d=2) => typeof n === 'number' ? n.toFixed(d) : '—';
+const fmtN = n => typeof n === 'number' ? Math.round(n).toLocaleString('en-GB') : '—';
+
+function parseContours(str) {
+  return str.split(',')
+    .map(s => parseFloat(s.trim()))
+    .filter(n => !isNaN(n) && n > 0);
+}
+
+function thresholdBadge(kw) {
+  if (Math.abs(kw - 1.577)  < 0.01) return '<span class="badge property">Property</span>';
+  if (Math.abs(kw - 4.732)  < 0.01) return '<span class="badge personnel">Personnel</span>';
+  if (Math.abs(kw - 25.237) < 0.01) return '<span class="badge equipment">Equipment</span>';
+  return '<span class="badge custom">Custom</span>';
+}
+
+// ── LIGHTBOX ───────────────────────────────────────────────────────────────
+function openLightbox(src, title) {
+  document.getElementById('lb-img').src         = src;
+  document.getElementById('lb-title').textContent = title;
+  document.getElementById('lightbox').classList.add('open');
+}
+function closeLightbox() {
+  document.getElementById('lightbox').classList.remove('open');
+  document.getElementById('lb-img').src = '';
+}
+
+// ── RUN ANALYSIS ───────────────────────────────────────────────────────────
+async function runAnalysis() {
+  const btn = document.getElementById('run-btn');
+  btn.classList.add('running');
+  btn.disabled = true;
+
+  const payload = {
+    species:            document.getElementById('species').value,
+    d_orifice_mm:       parseFloat(document.getElementById('d_orifice_mm').value),
+    P_tank_bar:         parseFloat(document.getElementById('P_tank_bar').value),
+    T_tank_K:           parseFloat(document.getElementById('T_tank_K').value),
+    P_ambient_Pa:       parseFloat(document.getElementById('P_ambient_Pa').value),
+    T_ambient_K:        parseFloat(document.getElementById('T_ambient_K').value),
+    Cd:                 parseFloat(document.getElementById('Cd').value),
+    rel_angle_deg:      parseFloat(document.getElementById('rel_angle_deg').value),
+    rel_humidity:       parseFloat(document.getElementById('rel_humidity').value),
+    nozzle_model:       document.getElementById('nozzle_model').value,
+    query_distance_m:   parseFloat(document.getElementById('query_distance_m').value),
+    heat_flux_contours: parseContours(document.getElementById('heat_flux_contours').value),
+  };
+
+  try {
+    // Single call to /analyze/full — returns results + all plots
+    const resp = await fetch(`${API_URL}/analyze/full`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || 'Server error');
+    }
+
+    const full = await resp.json();
+    renderResults(full.results, full.plots);
+
+  } catch (err) {
+    renderError(err.message);
+  } finally {
+    btn.classList.remove('running');
+    btn.disabled = false;
+  }
+}
+
+// ── RENDER RESULTS ─────────────────────────────────────────────────────────
+function renderResults(d, plots) {
+  const mf   = d.mass_flow;
+  const disp = d.dispersion;
+  const fire = d.fire;
+  const cfg  = d.config;
+
+  // Threshold rows
+  const threshRows = (fire.threshold_distances || []).map(t => `
+    <tr>
+      <td>${thresholdBadge(t.threshold_kW_m2)} ${t.threshold_kW_m2} kW/m²</td>
+      <td style="color:var(--accent);font-weight:600">${fmt(t.distance_m, 1)} m</td>
+    </tr>
+  `).join('');
+
+  // Native HyRAM plot thumbnails
+  const nativePlots = plots?.hyram_native || {};
+  const plotLabels  = {
+    plume_mole_fraction: '🌫️ Plume Mole Fraction',
+    temperature_profile: '🌡️ Temperature Profile',
+    heatflux_contour:    '🔥 Heat Flux Contour',
+  };
+  const nativeCards = Object.entries(nativePlots).map(([key, src]) => `
+    <div class="native-thumb" onclick="openLightbox('${src}', '${plotLabels[key] || key}')">
+      <img src="${src}" alt="${plotLabels[key] || key}">
+      <div class="native-thumb-label">${plotLabels[key] || key}</div>
+      <div class="native-thumb-hint">Click to expand</div>
+    </div>
+  `).join('');
+
+  const panel = document.getElementById('results-panel');
+  panel.innerHTML = `
+
+    <!-- Mass Flow -->
+    <div class="result-card">
+      <div class="result-card-header">
+        <span class="result-card-icon">💧</span>
+        <span class="result-card-title">Mass Flow</span>
+      </div>
+      <div class="result-card-body">
+        <div class="kpi-grid">
+          <div class="kpi accent">
+            <div class="kpi-label">Mass Flow Rate</div>
+            <div class="kpi-value">${fmt(mf.mass_flow_rate_g_s, 2)}</div>
+            <div class="kpi-unit">g/s</div>
+          </div>
+          <div class="kpi accent">
+            <div class="kpi-label">Mass Flow Rate</div>
+            <div class="kpi-value sm">${fmt(mf.mass_flow_rate_kg_s, 4)}</div>
+            <div class="kpi-unit">kg/s</div>
+          </div>
+          <div class="kpi ${mf.is_choked ? 'red' : 'green'}">
+            <div class="kpi-label">Flow Regime</div>
+            <div class="kpi-value sm">${mf.is_choked ? 'Choked' : 'Unchoked'}</div>
+            <div class="kpi-unit">${mf.P_critical_bar ? fmt(mf.P_critical_bar,1)+' bar critical' : ''}</div>
+          </div>
+          <div class="kpi blue">
+            <div class="kpi-label">Orifice</div>
+            <div class="kpi-value">${fmt(cfg.d_orifice_mm, 1)}</div>
+            <div class="kpi-unit">mm · Cd ${cfg.Cd}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dispersion -->
+    <div class="result-card">
+      <div class="result-card-header">
+        <span class="result-card-icon">🌬️</span>
+        <span class="result-card-title">Jet Dispersion — LFL Envelope</span>
+      </div>
+      <div class="result-card-body">
+        <div class="kpi-grid">
+          <div class="kpi amber">
+            <div class="kpi-label">Downstream Distance</div>
+            <div class="kpi-value">${fmt(disp.downstream_distance_m, 2)}</div>
+            <div class="kpi-unit">m</div>
+          </div>
+          <div class="kpi amber">
+            <div class="kpi-label">Streamline Distance</div>
+            <div class="kpi-value">${fmt(disp.streamline_distance_m, 2)}</div>
+            <div class="kpi-unit">m</div>
+          </div>
+          <div class="kpi accent">
+            <div class="kpi-label">X Extent</div>
+            <div class="kpi-value sm">${fmt(disp.min_x_m,1)} → ${fmt(disp.max_x_m,1)}</div>
+            <div class="kpi-unit">m</div>
+          </div>
+          <div class="kpi accent">
+            <div class="kpi-label">Y Extent</div>
+            <div class="kpi-value sm">${fmt(disp.min_y_m,1)} → ${fmt(disp.max_y_m,1)}</div>
+            <div class="kpi-unit">m</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Jet Fire -->
+    <div class="result-card">
+      <div class="result-card-header">
+        <span class="result-card-icon">🔥</span>
+        <span class="result-card-title">Jet Fire</span>
+      </div>
+      <div class="result-card-body" style="display:flex;flex-direction:column;gap:16px;">
+        <div class="kpi-grid">
+          <div class="kpi red">
+            <div class="kpi-label">Visible Flame Length</div>
+            <div class="kpi-value">${fmt(fire.visible_length_m, 2)}</div>
+            <div class="kpi-unit">m</div>
+          </div>
+          <div class="kpi red">
+            <div class="kpi-label">Radiant Power (Srad)</div>
+            <div class="kpi-value">${fmt(fire.srad_kW, 2)}</div>
+            <div class="kpi-unit">kW</div>
+          </div>
+          <div class="kpi amber">
+            <div class="kpi-label">Radiant Fraction</div>
+            <div class="kpi-value">${fmt(fire.radiant_fraction * 100, 1)}</div>
+            <div class="kpi-unit">%</div>
+          </div>
+          <div class="kpi blue">
+            <div class="kpi-label">Heat Flux @ ${fmt(cfg.query_distance_m,1)} m</div>
+            <div class="kpi-value sm">${fire.heat_flux_at_locations_W_m2?.length ? fmt(fire.heat_flux_at_locations_W_m2[0]/1000, 3) : '—'}</div>
+            <div class="kpi-unit">kW/m²</div>
+          </div>
+        </div>
+        ${threshRows ? `
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.8px;color:var(--muted);margin-bottom:10px;">Heat Flux Threshold Distances</div>
+          <table class="threshold-table">
+            <thead><tr><th>Threshold</th><th>Distance to threshold</th></tr></thead>
+            <tbody>${threshRows}</tbody>
+          </table>
+        </div>` : ''}
+      </div>
+    </div>
+
+    <!-- Native HyRAM Plots -->
+    ${nativeCards ? `
+    <div class="result-card">
+      <div class="result-card-header">
+        <span class="result-card-icon">🖼️</span>
+        <span class="result-card-title">HyRAM Native Plots</span>
+      </div>
+      <div class="result-card-body">
+        <div class="native-grid">${nativeCards}</div>
+      </div>
+    </div>` : ''}
+
+    <!-- Interactive Plotly Plot -->
+    ${plots?.jet_fire_interactive_html ? `
+    <div class="result-card">
+      <div class="result-card-header">
+        <span class="result-card-icon">📊</span>
+        <span class="result-card-title">Interactive Jet Fire Plot</span>
+      </div>
+      <div style="padding:16px;">
+        <iframe class="plot-frame" id="plot-frame" srcdoc="" title="Jet Fire Plot"></iframe>
+      </div>
+    </div>` : ''}
+
+    <div class="result-timestamp">Computed: ${new Date().toLocaleString('en-GB')}</div>
+  `;
+
+  // Inject Plotly HTML into iframe
+  if (plots?.jet_fire_interactive_html) {
+    document.getElementById('plot-frame').srcdoc = plots.jet_fire_interactive_html;
+  }
+}
+
+// ── RENDER ERROR ───────────────────────────────────────────────────────────
+function renderError(msg) {
+  document.getElementById('results-panel').innerHTML = `
+    <div class="error-card">
+      <h3>⚠ Analysis Failed</h3>
+      <p>${msg}</p>
+    </div>`;
+}
+
+// Allow Enter key on inputs to trigger run
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !document.getElementById('run-btn').disabled) runAnalysis();
+});
+
+// Close lightbox on overlay click or Escape
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+</script>
+<!-- Lightbox -->
+<div id="lightbox" class="lightbox" onclick="closeLightbox()">
+  <div class="lb-box" onclick="event.stopPropagation()">
+    <div class="lb-header">
+      <span id="lb-title"></span>
+      <button class="lb-close" onclick="closeLightbox()">✕</button>
+    </div>
+    <img id="lb-img" src="" alt="HyRAM Plot">
+  </div>
+</div>
+
+</body>
+</html>
