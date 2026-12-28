@@ -23,8 +23,3 @@ EXPOSE 10000
 
 # Start the API
 CMD uvicorn hyram_physics_decoupled_v1_0:app --host 0.0.0.0 --port ${PORT:-10000}
-# Expose port (Render sets $PORT dynamically)
-EXPOSE 10000
-
-# Start the API
-CMD uvicorn hyram_physics_decoupled_v1_0:app --host 0.0.0.0 --port ${PORT:-10000}

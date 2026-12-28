@@ -9,8 +9,10 @@ import base64
 import io
 import tempfile
 import shutil
+import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
-from typing import List, Tuple, Optional, Dict, Any, Union
+from typing import List, Tuple, Optional, Dict, Any, Union, Literal
 from datetime import datetime
 from pathlib import Path
 
@@ -46,6 +48,25 @@ except ImportError as e:
     print(f"Warning: plotly not installed: {e}. pip install plotly")
 
 
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger("hyram_api")
+
+# Hazard thresholds, defined once and reused everywhere.
+PROPERTY_LINE_KW_M2 = 1.577
+PERSONNEL_HAZARD_KW_M2 = 4.732
+EQUIPMENT_DAMAGE_KW_M2 = 25.237
+DEFAULT_HEAT_FLUX_CONTOURS = (
+    PROPERTY_LINE_KW_M2,
+    PERSONNEL_HAZARD_KW_M2,
+    EQUIPMENT_DAMAGE_KW_M2,
+)
+THRESHOLD_LABELS = {
+    EQUIPMENT_DAMAGE_KW_M2: 'Equipment damage (100% lethality)',
+    PERSONNEL_HAZARD_KW_M2: 'Personnel hazard (pain, 1st degree burn)',
+    PROPERTY_LINE_KW_M2: 'Property line (no harm, long exposure)',
+}
+
+
 # ============================================================================
 # CORE LAYER: Data Structures
 # ============================================================================
@@ -62,7 +83,7 @@ class ScenarioConfig:
     rel_angle_deg: float = 0.0
     rel_humidity: float = 0.89
     nozzle_model: str = 'YuceilOtugen'
-    heat_flux_contours: List[float] = field(default_factory=lambda: [1.577, 4.732, 25.237])
+    heat_flux_contours: List[float] = field(default_factory=lambda: list(DEFAULT_HEAT_FLUX_CONTOURS))
     query_distance: float = 5.0
     lfl_value: Optional[float] = None
     
@@ -223,20 +244,27 @@ class AnalysisResult:
 
 class PhysicsUtils:
     @staticmethod
-    def to_scalar(val, default: float = 0.0) -> float:
+    def to_scalar(val, default: Optional[float] = None) -> float:
+        """Convert a HyRAM+ scalar-like value to float.
+
+        Raises ValueError instead of silently substituting a number, so a
+        malformed physics result cannot turn into a plausible-looking zero.
+        A default is only used when the caller passes one explicitly.
+        """
         if val is None:
-            return default
-        if isinstance(val, np.ndarray):
-            if val.size == 0:
+            if default is not None:
                 return default
-            elif val.size == 1:
-                return val.item()
-            else:
-                return float(val.flat[0])
+            raise ValueError("Expected a numeric value, got None")
+        if isinstance(val, np.ndarray):
+            if val.size == 1:
+                return float(val.item())
+            raise ValueError(f"Expected a scalar, got an array with {val.size} elements")
         try:
             return float(val)
-        except (TypeError, ValueError):
-            return default
+        except (TypeError, ValueError) as exc:
+            if default is not None:
+                return default
+            raise ValueError(f"Cannot convert {val!r} to float") from exc
 
 
 class NozzleModelMapper:
@@ -250,7 +278,12 @@ class NozzleModelMapper:
     
     @classmethod
     def get_params(cls, model_name: str) -> Tuple[bool, str]:
-        return cls.MODELS.get(model_name, (True, 'solve_energy'))
+        if model_name not in cls.MODELS:
+            raise ValueError(
+                f"Unknown nozzle model {model_name!r}. "
+                f"Choose from: {', '.join(cls.MODELS)}"
+            )
+        return cls.MODELS[model_name]
     
     @classmethod
     def list_models(cls) -> List[str]:
@@ -281,14 +314,18 @@ class MassFlowAnalyzer:
         try:
             nozzle_flow = NozzleFlow(fluid, Orifice(d=0.001), P_ambient)
             return nozzle_flow.choked, None
-        except Exception:
+        except Exception as exc:
+            logger.info("NozzleFlow choked check unavailable, using gamma ratio: %s", exc)
             try:
                 gamma = fluid.gamma
                 critical_ratio = ((gamma + 1) / 2) ** (gamma / (gamma - 1))
                 P_critical = P_ambient * critical_ratio
                 is_choked = fluid.P > P_critical
                 return is_choked, P_critical
-            except:
+            except Exception as exc2:
+                # Conservative fallback: report choked, but log it loudly so a
+                # missing choked state never passes unnoticed.
+                logger.warning("Could not determine choked flow state, assuming choked: %s", exc2)
                 return True, None
 
 
@@ -499,16 +536,9 @@ class JetFireAnalyzer:
                 else:
                     distance = float(distances[0]) if len(distances) > 0 else 0.0
             
-            # Determine label based on standard values
-            STANDARD_LABELS = {
-                25.237: 'Equipment damage (100% lethality)',
-                4.732: 'Personnel hazard (pain, 1st degree burn)',
-                1.577: 'Property line (no harm, long exposure)',
-            }
-            
             # Find closest standard label
             label = None
-            for std_val, std_label in STANDARD_LABELS.items():
+            for std_val, std_label in THRESHOLD_LABELS.items():
                 if abs(threshold - std_val) < 0.1:
                     label = std_label
                     break
@@ -549,22 +579,20 @@ class JetFireAnalyzer:
         flame_result: Union[Tuple, Dict], 
         flux_locations: List[Tuple[float, float, float]]
     ) -> FireResult:
-        if isinstance(flame_result, tuple) and len(flame_result) >= 7:
-            pos_flux = flame_result[2]
-            if isinstance(pos_flux, np.ndarray):
-                heat_flux = pos_flux.astype(float)
-            else:
-                heat_flux = np.array([PhysicsUtils.to_scalar(x, 0.0) for x in pos_flux])
-            
-            srad = PhysicsUtils.to_scalar(flame_result[4], 0.0)
-            visible_len = PhysicsUtils.to_scalar(flame_result[5], 5.0)
-            radiant_frac = PhysicsUtils.to_scalar(flame_result[6], 0.2)
-            
+        if not isinstance(flame_result, tuple) or len(flame_result) < 7:
+            raise ValueError(
+                "Unexpected jet_flame_analysis result: expected a tuple with at "
+                f"least 7 elements, got {type(flame_result).__name__}"
+            )
+        pos_flux = flame_result[2]
+        if isinstance(pos_flux, np.ndarray):
+            heat_flux = pos_flux.astype(float)
         else:
-            heat_flux = np.array([])
-            srad = 0.0
-            visible_len = 5.0
-            radiant_frac = 0.2
+            heat_flux = np.array([PhysicsUtils.to_scalar(x) for x in pos_flux])
+
+        srad = PhysicsUtils.to_scalar(flame_result[4])
+        visible_len = PhysicsUtils.to_scalar(flame_result[5])
+        radiant_frac = PhysicsUtils.to_scalar(flame_result[6])
         
         return FireResult(
             heat_flux_values=heat_flux,
@@ -930,15 +958,15 @@ class VisualizationEngine:
     @staticmethod
     def _classify_flux(flux: float, contours: List[float]) -> Tuple[str, str]:
         sorted_c = sorted(contours, reverse=True)
-        STANDARD_LABELS = {
-            25.237: ('Equipment damage', '#d62728'),
-            4.732: ('Personnel hazard', '#ff7f0e'),
-            1.577: ('Property line', '#2ca02c'),
+        THRESHOLD_STYLES = {
+            EQUIPMENT_DAMAGE_KW_M2: ('Equipment damage', '#d62728'),
+            PERSONNEL_HAZARD_KW_M2: ('Personnel hazard', '#ff7f0e'),
+            PROPERTY_LINE_KW_M2: ('Property line', '#2ca02c'),
         }
-        
+
         for limit in sorted_c:
             if flux >= limit:
-                for std_val, (label, color) in STANDARD_LABELS.items():
+                for std_val, (label, color) in THRESHOLD_STYLES.items():
                     if abs(limit - std_val) < 0.1:
                         return label, color
                 return f'Above {limit} kW/m²', '#d62728'
@@ -1343,10 +1371,10 @@ class HyRAMCLI:
                         np.array([loc[0] for loc in r.fire.flux_locations]),
                         np.maximum(r.fire.heat_flux_values / 1000.0, 1e-6)
                     )    
-                    # Thresholds: 1.577 (property line), 4.732 (personnel hazard), 25.237 (equipment damage)
-                    property_line = 1.577
-                    personal_hazard = 4.732
-                    equipment_damage = 25.237
+                    # Standard hazard thresholds, defined once at module level.
+                    property_line = PROPERTY_LINE_KW_M2
+                    personal_hazard = PERSONNEL_HAZARD_KW_M2
+                    equipment_damage = EQUIPMENT_DAMAGE_KW_M2
                     
                     pl_dist = None
                     ph_dist = None
@@ -1410,11 +1438,11 @@ class HyRAMCLI:
     
     def _get_heat_flux_contours(self) -> List[float]:
         print("\n  Heat Flux Contour Levels (kW/m²)")
-        print("  Standard: 1.577 (property), 4.732 (personnel), 25.237 (equipment)")
+        print(f"  Standard: {PROPERTY_LINE_KW_M2} (property), {PERSONNEL_HAZARD_KW_M2} (personnel), {EQUIPMENT_DAMAGE_KW_M2} (equipment)")
         
         use_default = input("  Use defaults? [Y/n]: ").strip().lower()
         if use_default in ['', 'y', 'yes']:
-            return [1.577, 4.732, 25.237]
+            return list(DEFAULT_HEAT_FLUX_CONTOURS)
         
         contours = []
         print("  Enter custom values, blank to finish:")
@@ -1431,7 +1459,7 @@ class HyRAMCLI:
             except ValueError:
                 print("      ⚠ Invalid number")
         
-        return sorted(set(contours)) if contours else [1.577, 4.732, 25.237]
+        return sorted(set(contours)) if contours else list(DEFAULT_HEAT_FLUX_CONTOURS)
 
 
 # ============================================================================
@@ -1457,8 +1485,8 @@ if FASTAPI_AVAILABLE:
         Cd: float = Field(0.85, gt=0.1, le=1.0)
         rel_angle_deg: float = Field(0, ge=-90, le=90)
         rel_humidity: float = Field(0.89, ge=0, le=1)
-        nozzle_model: str = Field("YuceilOtugen")
-        heat_flux_contours: List[float] = Field([1.577, 4.732, 25.237])
+        nozzle_model: Literal["YuceilOtugen", "Birch", "Birch2", "EwanMoodie", "Molkov"] = "YuceilOtugen"
+        heat_flux_contours: List[float] = Field(default_factory=lambda: list(DEFAULT_HEAT_FLUX_CONTOURS))
         query_distance_m: float = Field(5.0, gt=0.1, le=500)
         
         def to_config(self) -> ScenarioConfig:
@@ -1478,7 +1506,7 @@ if FASTAPI_AVAILABLE:
             )
     
     class BatchRequest(BaseModel):
-        scenarios: List[ScenarioRequest]
+        scenarios: List[ScenarioRequest] = Field(..., min_length=1, max_length=10)
     
     app = FastAPI(
         title="HyRAM+ Physics API",
@@ -1488,16 +1516,39 @@ if FASTAPI_AVAILABLE:
 
     from fastapi.middleware.cors import CORSMiddleware
  
+    # Comma-separated list of allowed origins, e.g. "https://example.github.io".
+    # Empty by default: no cross-origin browser calls until you opt in.
+    _allowed_origins = [
+        origin.strip()
+        for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+
     app.add_middleware(
-    CORSMiddleware,
-        allow_origins=["*"],          # Tighten to your GitHub Pages URL in production
+        CORSMiddleware,
+        allow_origins=_allowed_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
-    
-    _workflow = HyRAMWorkflow()
+
     _viz = VisualizationEngine()
+
+    @contextmanager
+    def _workflow_session():
+        """Give each request its own workflow and always free temp directories."""
+        workflow = HyRAMWorkflow()
+        try:
+            yield workflow
+        finally:
+            workflow.plume_analyzer.cleanup()
+            workflow.fire_analyzer.cleanup()
+
+    def _http_error(exc: Exception) -> HTTPException:
+        logger.exception("Request failed")
+        if isinstance(exc, ValueError):
+            return HTTPException(status_code=422, detail=str(exc))
+        return HTTPException(status_code=500, detail="Internal analysis error, see server logs")
     
     @app.get("/")
     def root():
@@ -1514,10 +1565,13 @@ if FASTAPI_AVAILABLE:
     def analyze(request: ScenarioRequest):
         try:
             config = request.to_config()
-            result = _workflow.run(config)
-            return result.to_dict()
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            with _workflow_session() as workflow:
+                result = workflow.run(config)
+                return result.to_dict()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _http_error(exc)
     
     @app.post("/analyze/interactive")
     def analyze_interactive(request: ScenarioRequest):
@@ -1527,74 +1581,70 @@ if FASTAPI_AVAILABLE:
         
         try:
             config = request.to_config()
-            result = _workflow.run(config)
-            
-            html_plot = _viz.create_interactive_jet_fire_plot(result)
-            
-            # Cleanup
-            _workflow.plume_analyzer.cleanup()
-            _workflow.fire_analyzer.cleanup()
-            
+            with _workflow_session() as workflow:
+                result = workflow.run(config)
+                html_plot = _viz.create_interactive_jet_fire_plot(result)
+
             if html_plot:
                 return HTMLResponse(content=html_plot)
-            else:
-                raise HTTPException(status_code=500, detail="Failed to generate plot")
-                
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+            raise HTTPException(status_code=500, detail="Failed to generate plot")
+
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _http_error(exc)
     
     @app.post("/analyze/full")
     def analyze_with_plots(request: ScenarioRequest, dpi: int = Query(150, ge=50, le=300)):
         try:
             config = request.to_config()
-            result = _workflow.run(config)
-            
-            # Static plots
-            fig_disp = _viz.create_dispersion_figure(result)
-            fig_fire = _viz.create_jet_fire_figure(result)
-            
-            img_disp = VisualizationEngine.figure_to_base64(fig_disp, dpi=dpi)
-            img_fire = VisualizationEngine.figure_to_base64(fig_fire, dpi=dpi)
-            
-            # Interactive plot
-            interactive_html = None
-            if PLOTLY_AVAILABLE:
-                interactive_html = _viz.create_interactive_jet_fire_plot(result)
-            
-            # HyRAM native plots
-            hyram_plots = {}
-            if result.plume.hyram_plume_plot_path and os.path.exists(result.plume.hyram_plume_plot_path):
-                with open(result.plume.hyram_plume_plot_path, 'rb') as f:
-                    hyram_plots['plume_mole_fraction'] = f"data:image/png;base64,{base64.b64encode(f.read()).decode()}"
-            
-            if result.fire.hyram_temp_plot_path and os.path.exists(result.fire.hyram_temp_plot_path):
-                with open(result.fire.hyram_temp_plot_path, 'rb') as f:
-                    hyram_plots['temperature_profile'] = f"data:image/png;base64,{base64.b64encode(f.read()).decode()}"
-            
-            if result.fire.hyram_flux_plot_path and os.path.exists(result.fire.hyram_flux_plot_path):
-                with open(result.fire.hyram_flux_plot_path, 'rb') as f:
-                    hyram_plots['heatflux_contour'] = f"data:image/png;base64,{base64.b64encode(f.read()).decode()}"
-            
-            # Cleanup
-            _workflow.plume_analyzer.cleanup()
-            _workflow.fire_analyzer.cleanup()
-            
-            response = {
-                "results": result.to_dict(),
-                "plots": {
-                    "dispersion": img_disp,
-                    "jet_fire_static": img_fire,
-                    "hyram_native": hyram_plots
+            with _workflow_session() as workflow:
+                result = workflow.run(config)
+
+                # Static plots
+                fig_disp = _viz.create_dispersion_figure(result)
+                fig_fire = _viz.create_jet_fire_figure(result)
+
+                img_disp = VisualizationEngine.figure_to_base64(fig_disp, dpi=dpi)
+                img_fire = VisualizationEngine.figure_to_base64(fig_fire, dpi=dpi)
+
+                # Interactive plot
+                interactive_html = None
+                if PLOTLY_AVAILABLE:
+                    interactive_html = _viz.create_interactive_jet_fire_plot(result)
+
+                # HyRAM native plots, read before the session cleanup removes them
+                hyram_plots = {}
+                if result.plume.hyram_plume_plot_path and os.path.exists(result.plume.hyram_plume_plot_path):
+                    with open(result.plume.hyram_plume_plot_path, 'rb') as f:
+                        hyram_plots['plume_mole_fraction'] = f"data:image/png;base64,{base64.b64encode(f.read()).decode()}"
+
+                if result.fire.hyram_temp_plot_path and os.path.exists(result.fire.hyram_temp_plot_path):
+                    with open(result.fire.hyram_temp_plot_path, 'rb') as f:
+                        hyram_plots['temperature_profile'] = f"data:image/png;base64,{base64.b64encode(f.read()).decode()}"
+
+                if result.fire.hyram_flux_plot_path and os.path.exists(result.fire.hyram_flux_plot_path):
+                    with open(result.fire.hyram_flux_plot_path, 'rb') as f:
+                        hyram_plots['heatflux_contour'] = f"data:image/png;base64,{base64.b64encode(f.read()).decode()}"
+
+                response = {
+                    "results": result.to_dict(),
+                    "plots": {
+                        "dispersion": img_disp,
+                        "jet_fire_static": img_fire,
+                        "hyram_native": hyram_plots
+                    }
                 }
-            }
-            
-            if interactive_html:
-                response["plots"]["jet_fire_interactive_html"] = interactive_html
-            
-            return response
-            
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+
+                if interactive_html:
+                    response["plots"]["jet_fire_interactive_html"] = interactive_html
+
+                return response
+
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _http_error(exc)
     
     @app.post("/batch")
     def batch_analyze(request: BatchRequest):
@@ -1604,12 +1654,12 @@ if FASTAPI_AVAILABLE:
         for i, req in enumerate(request.scenarios):
             try:
                 config = req.to_config()
-                result = _workflow.run(config)
-                results.append(result.to_dict())
-                _workflow.plume_analyzer.cleanup()
-                _workflow.fire_analyzer.cleanup()
-            except Exception as e:
-                errors.append({"index": i, "error": str(e)})
+                with _workflow_session() as workflow:
+                    result = workflow.run(config)
+                    results.append(result.to_dict())
+            except Exception as exc:
+                logger.exception("Batch scenario %d failed", i)
+                errors.append({"index": i, "error": str(exc)})
         
         return {
             "successful": len(results),

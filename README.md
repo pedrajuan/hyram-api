@@ -39,7 +39,7 @@ Nozzle models: YuceilOtugen (default), Birch, Birch2, EwanMoodie, Molkov.
 | POST | /analyze | Full numerical result as JSON |
 | POST | /analyze/interactive | Interactive Plotly jet fire chart as HTML |
 | POST | /analyze/full?dpi=150 | JSON results plus base64 static plots, native HyRAM+ plots and interactive HTML |
-| POST | /batch | Run a list of scenarios, returns per-scenario results and errors |
+| POST | /batch | Run up to 10 scenarios, returns per-scenario results and errors |
 
 Interactive API documentation is available at /docs and /redoc when the
 service is running.
@@ -85,6 +85,27 @@ render.yaml is included. It installs the requirements, starts uvicorn on the
 $PORT environment variable and uses /health as the health check path. The
 Dockerfile is an alternative for Docker-based deploys.
 
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| PORT | 10000 | Port uvicorn listens on |
+| ALLOWED_ORIGINS | empty | Comma-separated browser origins allowed by CORS |
+| LOG_LEVEL | INFO | Python logging level |
+
+CORS is closed by default. Set ALLOWED_ORIGINS to your frontend origin, for
+example https://yourname.github.io, before calling the API from a browser.
+
+## Tests
+
+    pip install -r requirements.txt -r requirements-dev.txt
+    pytest -q
+
+The tests cover request validation, scalar conversion, fire result unpacking
+and threshold interpolation. They do not run the physics engines. The
+GitHub Actions workflow in .github/workflows/ci.yml runs the same checks on
+every push.
+
 ## Example
 
     curl -X POST https://your-service.onrender.com/analyze \
@@ -114,13 +135,13 @@ organised in layers:
 
 ## Limitations
 
-- No authentication or rate limiting. CORS currently allows every origin.
-  Treat this as a development or internal service, not a public production API.
-- Calculations are CPU-heavy and synchronous. Batch requests run sequentially.
+- No authentication or rate limiting. Treat this as a development or internal
+  service, not a public production API.
+- Calculations are CPU-heavy and synchronous. Batch requests are capped at 10
+  scenarios and run sequentially.
 - The code uses private HyRAM+ internals (hyram.phys._comps,
   hyram.phys._fuel_props, Jet._contourdata), so it is pinned to hyram==6.1
   and may break on HyRAM+ upgrades.
-- No automated tests yet.
 - Results are engineering estimates from simplified models. Verify them
   before using them for safety decisions.
 
